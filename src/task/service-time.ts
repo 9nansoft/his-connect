@@ -158,7 +158,11 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
         row.time_finished = time_finished;
       }
 
-      const diagnosis_opd = opdDiagnosis.filter((item: any) => item.vn === row.vn);
+      let diagnosis_opd = opdDiagnosis.filter((item: any) => item.vn === row.vn);
+      if (isHosxpV4Pg) {
+        // HOSxP v4 (PostgreSQL): รหัสวินิจฉัยเป็น ICD-10-TM
+        diagnosis_opd = diagnosis_opd.map((item: any) => ({ ...item, diagcode_type: 'TM' }));
+      }
       const date_serv = dayjs(row.date_serv).format('YYYY-MM-DD');
       let visit = {
         visit_id: row.hospcode + '-' + (row.vn || row.seq),
