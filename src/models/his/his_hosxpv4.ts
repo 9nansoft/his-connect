@@ -3003,6 +3003,7 @@ export class HisHosxpv4Model {
       .sort((a, b) => (a.time_check > b.time_check ? 1 : -1));
     return data;
   }
+
   async opdVisitTime(db: Knex, visitNo: any) {
     if (!visitNo || !Array.isArray(visitNo) || visitNo.length === 0) {
       return [];
@@ -3158,6 +3159,8 @@ export class HisHosxpv4Model {
         db.raw(`${combineDateTimeSql('report_date', 'report_time')} AS reported_at`)
       )
       .whereIn('vn', visitNo)
+      .andWhere('item_count', '>', 0)
+      .andWhere('confirm_report', 'Y')
       .unionAll(function () {
         this.select(
           'vn',
@@ -3165,11 +3168,12 @@ export class HisHosxpv4Model {
           db.raw(`${castStringSql('xn')} AS source_id`),
           db.raw(`${combineDateTimeSql('request_date', 'request_time')} AS requested_at`),
           db.raw(`${combineDateTimeSql('accept_date', 'accept_time')} AS accepted_at`),
-          db.raw(`${combineDateTimeSql('examined_date', 'examined_time')} AS performed_at`),
+          db.raw(`${combineDateTimeSql('confirm_radiology_date', 'confirm_radiology_time')} AS performed_at`),
           db.raw(`${combineDateTimeSql('report_date', 'report_time')} AS reported_at`)
         )
           .from('xray_report')
-          .whereIn('vn', visitNo);
+          .whereIn('vn', visitNo)
+          .andWhere('confirm_radiology', 'Y');
       })
       .unionAll(function () {
         this.select(
@@ -3213,6 +3217,7 @@ export class HisHosxpv4Model {
 
     const investTime = investResult.map((row) => ({
       ...row,
+      stage_code: row.service_type, // LAB, XRAY, CONS
       time_start: row.requested_at || row.performed_at || row.reported_at || null,
       time_end: row.reported_at || null,
     }));
