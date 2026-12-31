@@ -1,6 +1,6 @@
 services:
   api:
-    image: superpck/his-connect:linux-latest
+    image: ghcr.io/9nansoft/his-connect:latest
     container_name: his-connect-api
     environment:
       - TZ=Asia/Bangkok
@@ -9,6 +9,7 @@ services:
     volumes:
       - ./config:/usr/src/his_connect/config:ro
       - ./sent_result.txt:/usr/src/his_connect/sent_result.txt
+      - ./data:/usr/src/his_connect/data
     command: ["pm2-runtime", "app/app.js", "-i", "2", "--name", "his-connect-api"]
     pull_policy: always
     restart: always

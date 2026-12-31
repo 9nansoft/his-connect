@@ -30,3 +30,4 @@ data/
 null
 /sent_result.txt
 !deploy.sh
+!.github/scripts/smoke-test.sh
