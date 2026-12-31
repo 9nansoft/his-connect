@@ -226,6 +226,43 @@ async function getOpdVisitTimestamp(vn: string[]) {
   return { rowsStage, rowsDx };
 }
 
+// เอกสาร MOPH: data ต่อครั้งไม่ควรเกิน 5 MiB (นับก่อน gzip เผื่อส่วนกลางตรวจหลังคลายข้อมูล)
+const MAX_VISITS_PER_REQUEST = 200;
+const MAX_BYTES_PER_REQUEST = 5 * 1024 * 1024;
+
+/** แบ่ง visit เป็นชุดตามจำนวนและขนาด visit เดียวที่เกินขนาดจะแยกออกมาใน oversized และไม่ถูกส่ง */
+function splitBySize(rows: any[]) {
+  const wrapperBytes = Buffer.byteLength(JSON.stringify({ data: [] }), 'utf8');
+  const chunks: any[][] = [];
+  const oversized: any[] = [];
+  let chunk: any[] = [];
+  let bytes = wrapperBytes;
+  for (const row of rows) {
+    const rowBytes = Buffer.byteLength(JSON.stringify(row), 'utf8') + 1; // +1 = comma
+    if (wrapperBytes + rowBytes > MAX_BYTES_PER_REQUEST) {
+      oversized.push(row);
+      continue;
+    }
+    if (chunk.length === MAX_VISITS_PER_REQUEST || bytes + rowBytes > MAX_BYTES_PER_REQUEST) {
+      chunks.push(chunk);
+      chunk = [];
+      bytes = wrapperBytes;
+    }
+    chunk.push(row);
+    bytes += rowBytes;
+  }
+  if (chunk.length > 0) chunks.push(chunk);
+  return { chunks, oversized };
+}
+
+function splitByCount(rows: any[]) {
+  const chunks: any[][] = [];
+  for (let i = 0; i < rows.length; i += MAX_VISITS_PER_REQUEST) {
+    chunks.push(rows.slice(i, i + MAX_VISITS_PER_REQUEST));
+  }
+  return { chunks, oversized: [] as any[] };
+}
+
 async function sendMoph(rows: any[], progress: SendProgress) {
   if (!rows || rows.length === 0) return 0;
 
@@ -240,12 +277,17 @@ async function sendMoph(rows: any[], progress: SendProgress) {
       'Content-Encoding': 'gzip'
     };
 
-    // ตัดส่งที่ละ 100 rows
+    // ตัดส่งทีละไม่เกิน 200 rows (HOSxP v4 PostgreSQL จำกัดขนาดต่อครั้งด้วย)
     const sentResult = progress.responses;
-    const chunkSize = 200;
-    for (let i = 0; i < rows.length; i += chunkSize) {
-      const chunk = rows.slice(i, i + chunkSize);
-
+    const { chunks, oversized } = isHosxpV4Pg ? splitBySize(rows) : splitByCount(rows);
+    if (oversized.length > 0) {
+      // รายงานเป็น visit ที่ถูกปฏิเสธ เพื่อให้เห็นในประวัติการส่ง
+      sentResult.push({
+        result: { rows: oversized.map((row) => ({ vn: row.vn, status: 413, message: 'ข้อมูล visit เกิน 5 MiB จึงไม่ได้ส่ง' })) }
+      });
+    }
+    let start = 1;
+    for (const chunk of chunks) {
       const chunkGzip = await gzip({ data: chunk });
       const response = await axios.post(url, chunkGzip, isHosxpV4Pg ? { headers, timeout: 120000 } : { headers });
       const bodyStatus = Number(response.data?.statusCode || response.data?.status);
@@ -255,8 +297,9 @@ async function sendMoph(rows: any[], progress: SendProgress) {
       sentResult.push(response.data);
       progress.sent += chunk.length;
       console.log('sent opdTimeService to moph',
-        `start:${i + 1}: ${chunk.length} rows size:${(JSON.stringify(chunk).length / 1024).toFixed(2)}KiB compressed:${(chunkGzip.length / 1024).toFixed(2)}KiB response:`,
+        `start:${start}: ${chunk.length} rows size:${(JSON.stringify(chunk).length / 1024).toFixed(2)}KiB compressed:${(chunkGzip.length / 1024).toFixed(2)}KiB response:`,
         response?.status, response?.data?.result?.rows?.slice(0, 2));
+      start += chunk.length;
     }
     return sentResult;
   } catch (error) {

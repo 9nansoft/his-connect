@@ -36,6 +36,9 @@ RUN apk upgrade --no-cache
 
 WORKDIR /usr/src/his_connect
 
+# curl is used by the docker-compose healthcheck
+RUN apk add --no-cache curl
+
 RUN npm install -g pm2
 
 COPY --from=builder /usr/src/his_connect/node_modules ./node_modules

@@ -9,6 +9,8 @@
   - เพิ่มการส่ง cmi
   - เพิ่มหน้าเว็บ `/service-time` สำหรับตรวจ ส่งซ้ำ และดูประวัติการส่งระยะเวลาผู้ป่วยนอก (HOSxP v4 PostgreSQL) เปิดใช้ด้วย SERVICE_TIME_WEB_PASSWORD
   - `time_finished` ของ HOSxP v4 PostgreSQL นับจบที่รับยาเสร็จ ถ้าไม่มีเวลาจ่ายยาใช้เวลาชำระเงินในวันเดียวกัน (หรือเวลาสิ้นสุดบริการถ้าช้ากว่า) เวลาสิ้นสุดบริการล่าสุด หรือเวลาออกจาก ER ตามลำดับ
+  - จำกัดขนาดข้อมูล service time ต่อครั้งไม่เกิน 5 MiB (HOSxP v4 PostgreSQL)
+  - build Docker image `ghcr.io/9nansoft/his-connect` ด้วย GitHub Actions และให้ docker-compose.yml ใช้ image นี้
 
 # 3.11.6
 ## Feature

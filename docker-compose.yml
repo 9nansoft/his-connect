@@ -1,6 +1,6 @@
 services:
   api:
-    image: superpck/his-connect:latest
+    image: ghcr.io/9nansoft/his-connect:latest
     pull_policy: always
     container_name: his-connect-api
     ports:
@@ -8,6 +8,7 @@ services:
     volumes:
       - ./config:/usr/src/his_connect/config:ro
       - ./sent_result.txt:/usr/src/his_connect/sent_result.txt
+      - ./data:/usr/src/his_connect/data
     command: ["pm2-runtime", "start", "app/app.js", "-i", "2", "--name", "his-connect"]
     restart: always
     healthcheck:
