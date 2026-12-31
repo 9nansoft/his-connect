@@ -134,6 +134,15 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
       }
       row.opd_clinic_type = time_finished ? 'E' : 'G'; // กรณีมีเวลาใน ER ให้ถือว่าเป็น Case ER
 
+      // HOSxP v4 (PostgreSQL): นับจบที่รับยาเสร็จ ถ้าไม่มีเวลาจ่ายยาจึงใช้เวลาอื่นตามลำดับเดิม
+      if (isHosxpV4Pg) {
+        const dispensedAt = opd_visit_timestamp
+          .filter((item: any) => item.stage_code === 'DRUG' && item.time_end)
+          .map((item: any) => item.time_end)
+          .sort();
+        row.time_finished = dispensedAt.pop() || null;
+      }
+
       if (!row?.time_finished) {
         let timeService: any = resultStage.filter((item: any) => item.vn === row.vn && item.stage_code === 'SERVICE')
           .sort((a, b) => (a.time_check > b.time_check ? -1 : 1));
