@@ -216,4 +216,114 @@ export const getCacheStats = async () => {
   }
 };
 
+// ประวัติการส่ง service time ================================================
+const RUN_TABLE = 'service_time_run';
+const RUN_BUSY_MINUTES = 15;      // running นานกว่านี้ถือว่า process หยุดกลางคัน
+const RUN_KEEP_DAYS = 180;
+const RUN_COLUMNS = ['id', 'visit_date', 'source', 'client_ip', 'started_at', 'finished_at',
+  'outcome', 'total', 'sent', 'rejected', 'replied', 'message'];
+
+let runTableReady = false;
+const getRunDb = async (): Promise<Knex | null> => {
+  const db = getCacheDb();
+  if (db && !runTableReady) {
+    await db.raw(`CREATE TABLE IF NOT EXISTS ${RUN_TABLE} (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      visit_date TEXT NOT NULL,
+      source TEXT NOT NULL,
+      client_ip TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      outcome TEXT NOT NULL,
+      total INTEGER, sent INTEGER, rejected INTEGER, replied INTEGER,
+      message TEXT,
+      rejected_rows TEXT
+    )`);
+    await db.raw(`CREATE INDEX IF NOT EXISTS idx_service_time_run_date ON ${RUN_TABLE} (visit_date, id)`);
+    runTableReady = true;
+  }
+  return db;
+};
+
+const runBusySince = () => dayjs().subtract(RUN_BUSY_MINUTES, 'minutes').format('YYYY-MM-DD HH:mm:ss');
+
+// running ที่ค้างเกินเวลา แสดงเป็น interrupted
+const toRun = (row: any) => ({
+  ...row,
+  outcome: row.outcome === 'running' && row.started_at < runBusySince() ? 'interrupted' : row.outcome
+});
+
+/**
+ * เริ่มบันทึกการส่ง 1 วัน คืน busy=true เมื่อสั่งจากเว็บแล้วมีการส่งวันเดียวกันค้างอยู่
+ * ตรวจและ insert ในคำสั่งเดียวเพื่อกันการส่งซ้อนข้าม process ของ pm2
+ * ถ้าใช้ SQLite ไม่ได้จะคืน id=null และยังส่งข้อมูลต่อได้
+ */
+export const startServiceTimeRun = async (visitDate: string, source: 'auto' | 'web', clientIp = ''):
+  Promise<{ id: number | null; busy: boolean }> => {
+  try {
+    const db = await getRunDb();
+    if (!db) return { id: null, busy: false };
+
+    await db(RUN_TABLE)
+      .where('started_at', '<', dayjs().subtract(RUN_KEEP_DAYS, 'days').format('YYYY-MM-DD HH:mm:ss')).del();
+    const rows: any = await db.raw(
+      `INSERT INTO ${RUN_TABLE} (visit_date, source, client_ip, started_at, outcome)
+       SELECT ?, ?, ?, ?, 'running'
+       WHERE ? = 'auto' OR NOT EXISTS (
+         SELECT 1 FROM ${RUN_TABLE} WHERE visit_date = ? AND outcome = 'running' AND started_at >= ?)
+       RETURNING id`,
+      [visitDate, source, clientIp, dayjs().format('YYYY-MM-DD HH:mm:ss'), source, visitDate, runBusySince()]
+    );
+    return rows.length > 0 ? { id: rows[0].id, busy: false } : { id: null, busy: true };
+  } catch (error) {
+    handleCacheError('starting service time run', error);
+    return { id: null, busy: false };
+  }
+};
+
+export const finishServiceTimeRun = async (id: number | null, summary: any, rejectedRows: any[]): Promise<void> => {
+  if (!id) return;
+  try {
+    const db = await getRunDb();
+    const message = String(summary.message || '');
+    await db(RUN_TABLE).where({ id }).update({
+      ...summary,
+      // error ของ knex ขึ้นต้นด้วย SQL ทั้งชุด สาเหตุอยู่ท้ายข้อความ
+      message: message.length > 300 ? '…' + message.slice(-300) : message,
+      rejected_rows: JSON.stringify(rejectedRows),
+      finished_at: dayjs().format('YYYY-MM-DD HH:mm:ss')
+    });
+  } catch (error) {
+    handleCacheError('finishing service time run', error);
+  }
+};
+
+/** การส่งครั้งล่าสุดของแต่ละวันในช่วงที่ระบุ, null = ใช้ SQLite ไม่ได้ */
+export const getLatestServiceTimeRuns = async (from: string, to: string): Promise<any[] | null> => {
+  try {
+    const db = await getRunDb();
+    if (!db) return null;
+    const rows = await db(RUN_TABLE).select(RUN_COLUMNS)
+      .whereIn('id', db(RUN_TABLE).max('id').whereBetween('visit_date', [from, to]).groupBy('visit_date'));
+    return rows.map(toRun);
+  } catch (error) {
+    handleCacheError('getting latest service time runs', error);
+    return null;
+  }
+};
+
+/** ประวัติการส่งของ 1 วัน (ใหม่ไปเก่า) พร้อม visit ที่ถูกปฏิเสธ, null = ใช้ SQLite ไม่ได้ */
+export const getServiceTimeRuns = async (visitDate: string): Promise<any[] | null> => {
+  try {
+    const db = await getRunDb();
+    if (!db) return null;
+    const rows = await db(RUN_TABLE).select([...RUN_COLUMNS, 'rejected_rows'])
+      .where({ visit_date: visitDate }).orderBy('id', 'desc').limit(50);
+    return rows.map((row) => ({ ...toRun(row), rejected_rows: JSON.parse(row.rejected_rows || '[]') }));
+  } catch (error) {
+    handleCacheError('getting service time runs', error);
+    return null;
+  }
+};
+
 export default cacheDb;

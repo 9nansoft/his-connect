@@ -44,6 +44,9 @@ COPY --from=builder /usr/src/his_connect/app ./app
 
 COPY package.json ./
 
+# Web page: /service-time
+COPY public/service-time ./public/service-time
+
 # Create data directory for cache database
 RUN mkdir -p data && chmod 777 data
 

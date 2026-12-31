@@ -13,6 +13,7 @@ services:
     volumes:
       - ./config:/usr/src/his_connect/config:ro
       - ./sent_result.txt:/usr/src/his_connect/sent_result.txt
+      - ./data:/usr/src/his_connect/data
     command: ["pm2-runtime", "start", "app/app.js", "-i", "2", "--name", "his-connect"]
     restart: always
     healthcheck:

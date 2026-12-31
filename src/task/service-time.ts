@@ -4,16 +4,14 @@ import axios from 'axios';
 import { toLowerColumnName, gzip } from '../utils/utils';
 import { getNReferToken } from '../middleware/authenticate';
 import { sendingError } from '../middleware/moph-refer';
+import { finishServiceTimeRun, startServiceTimeRun } from '../plugins/cache-db';
+import { isHosxpV4Pg } from '../utils/service-time';
 
 import hisModel from './../routes/his/hismodel';
 const dbConnection = require('../plugins/db');
 let db: Knex = dbConnection('HIS');
 
-const isSendTimeService: boolean = process.env.SEND_SERVICE_TIME?.trim().toLowerCase() !== 'false';
-
-// HOSxP v4 (PostgreSQL): แจ้งผลล้มเหลวตามจริง ส่วน HIS อื่นยังทำงานแบบเดิม
-const isHosxpV4Pg = (process.env.HIS_PROVIDER || '').trim().toLowerCase() === 'hosxpv4'
-  && (process.env.HIS_DB_CLIENT || '').trim().toLowerCase() === 'pg';
+export const isSendTimeService: boolean = process.env.SEND_SERVICE_TIME?.trim().toLowerCase() !== 'false';
 
 let token: string;
 const sendUrl = process.env.NREFER_API_URL || 'https://nrefer.moph.go.th/api/his';
@@ -24,91 +22,61 @@ export const opdTimeService = async (date: any = null) => {
     return { status: 200 };
   }
   date = date || dayjs().subtract(25, 'hours').format('YYYY-MM-DD');
+  // HOSxP v4 (PostgreSQL): แจ้งผลล้มเหลวตามจริงและเก็บประวัติ ส่วน HIS อื่นยังทำงานแบบเดิม
+  if (isHosxpV4Pg) {
+    return sendServiceTime(date, 'auto');
+  }
   return opdVisit(date);
 }
 
-const opdVisit = async (date: any) => {
+interface SendProgress {
+  total: number;      // visit ทั้งหมดของวันนั้น
+  sent: number;       // visit ใน chunk ที่ส่วนกลางรับแล้ว
+  responses: any[];   // response ของแต่ละ chunk
+}
+
+/**
+ * ส่ง service time ของ 1 วันพร้อมเก็บประวัติ (HOSxP v4 PostgreSQL)
+ * outcome: success | partial | failed | empty | running (มีการส่งวันเดียวกันค้างอยู่)
+ */
+export const sendServiceTime = async (date: string, source: 'auto' | 'web', clientIp: string = '') => {
+  const run = await startServiceTimeRun(date, source, clientIp);
+  if (run.busy) {
+    return { status: 409, outcome: 'running', message: 'กำลังส่งข้อมูลของวันนี้อยู่' };
+  }
+
+  const progress: SendProgress = { total: 0, sent: 0, responses: [] };
+  const result: any = await opdVisit(date, progress);
+
+  const resultRows = getResultRows(progress.responses);
+  const rejectedRows = resultRows.filter(isRejected)
+    .map((row: any) => ({ vn: row.vn || row.visit_id || '', message: String(row.message || row.messag || row.status) }));
+  const { total, sent } = progress;
+  const rejected = rejectedRows.length;
+
+  let outcome = 'success';
+  if (result.status !== 200) {
+    outcome = sent > rejected ? 'partial' : 'failed';
+  } else if (total === 0) {
+    outcome = 'empty';
+  } else if (rejected > 0) {
+    outcome = 'partial';
+  }
+
+  const summary = { outcome, total, sent, rejected, replied: resultRows.length, message: result.message || '' };
+  await finishServiceTimeRun(run.id, summary, rejectedRows);
+  return { status: result.status, ...summary };
+}
+
+const opdVisit = async (date: any, progress: SendProgress = { total: 0, sent: 0, responses: [] }) => {
   try {
-    const result = await hisModel.getService(db, 'date_serv', date);
-    console.log(dayjs().format('HH:mm:ss'), 'Get opd time service', date, result.length)
-
-    if (result && result.length > 0) {
-      // convert column names to lower case
-      let rows = await toLowerColumnName(result);
-      // sort rows by time_serv in ascending order
-      rows = rows.sort((a: any, b: any) => (a.time_serv > b.time_serv ? 1 : -1));
-
-      // get list of vn from rows
-      const vnList = rows.map((item: any) => item.vn);
-
-      // initialize result arrays for stage and diagnosis
-      let resultStage: any[] = [];
-      let opdDiagnosis: any[] = [];
-
-      // loop ครั้งละ 200 vn
-      const chunkSize = 200;
-      for (let i = 0; i < vnList.length; i += chunkSize) {
-        const chunk = vnList.slice(i, i + chunkSize);
-
-        // process each chunk
-        // console.log('==> Processing chunk', i + 1, i / chunkSize + 1, chunk.length);
-        const { rowsStage, rowsDx } = await getOpdVisitTimestamp(chunk);
-        resultStage.push(...rowsStage);
-        opdDiagnosis.push(...rowsDx);
-      }
-
-      resultStage = await toLowerColumnName(resultStage);
-      opdDiagnosis = await toLowerColumnName(opdDiagnosis);
-
-      let data: any[] = [];
-      for (let row of rows) {
-        let opd_visit_timestamp = resultStage.filter((item: any) => item.vn === row.vn && item.stage_code != 'SERVICE');
-
-        let time_finished = row?.er_leave_datetime || row?.disc_date_er || null;
-        if (isHosxpV4Pg && time_finished instanceof Date) {
-          time_finished = dayjs(time_finished).format('YYYY-MM-DD HH:mm:ss');
-        }
-        row.opd_clinic_type = time_finished ? 'E' : 'G'; // กรณีมีเวลาใน ER ให้ถือว่าเป็น Case ER
-
-        if (!row?.time_finished) {
-          let timeService: any = resultStage.filter((item: any) => item.vn === row.vn && item.stage_code === 'SERVICE')
-            .sort((a, b) => (a.time_check > b.time_check ? -1 : 1));
-          row.time_finished = timeService.length > 0 ? timeService[0].time_end : null;
-        }
-
-        // กรณีไม่พบในตาราง Times
-        if (!row?.time_finished) {
-          row.time_finished = time_finished;
-        }
-
-        const diagnosis_opd = opdDiagnosis.filter((item: any) => item.vn === row.vn);
-        const date_serv = dayjs(row.date_serv).format('YYYY-MM-DD');
-        let visit = {
-          visit_id: row.hospcode + '-' + (row.vn || row.seq),
-          hospcode: row.hospcode || process.env.HOSPCODE,
-          vn: row.vn || row.seq,
-          visit_date: date_serv,
-          time_regis: dayjs(date_serv + ' ' + row.time_serv).format('YYYY-MM-DD HH:mm:ss'),
-          time_finished: row.time_finished,
-          service_type: row.typein,
-          triage_level: row.triage_level || row.emergency || row.triage || null,
-          clinic: row?.clinic_code || row?.clinic || null,
-          clinic_code: row.clinic_local_code,
-          clinic_name: row.clinic_local_name || row.clinic_name || null,
-          clinic_code_standard: row.clinic_code || null,
-          clinic_type: row.clinic_type || row.opd_clinic_type || 'G',
-          result_code: row?.type_out || row.typeout || null,
-          result_code_local: row.result_code_local || null,
-          opd_visit_timestamp, diagnosis_opd,
-          data_source: 'HIS Connect',
-        };
-        const rowBytes = Buffer.byteLength(JSON.stringify(visit), 'utf8');
-        data.push({ ...visit, rowBytes });
-      }
-      const resultSent = await sendMoph(data);
+    const data = await getServiceTimeVisits(date);
+    progress.total = data.length;
+    if (data.length > 0) {
+      const resultSent = await sendMoph(data, progress);
       // console.log(resultSent);
       if (isHosxpV4Pg) {
-        return checkRejectedRows(resultSent);
+        return checkRejectedRows(date, resultSent);
       }
       return { status: 200, resultSent };
     }
@@ -121,83 +89,170 @@ const opdVisit = async (date: any) => {
     });
     return { status: error?.status || 500, message: error?.message || 'Error processing OPD visit error' };
   }
+}
 
-  // API ตอบ 200 แต่บาง visit อาจถูกปฏิเสธ (result.rows[].status)
-  function checkRejectedRows(resultSent: any) {
-    const resultRows = resultSent.flatMap((item: any) => item?.result?.rows || []);
-    const rejected = resultRows.filter((row: any) => Number(row?.status) >= 400);
-    if (rejected.length === 0) return { status: 200, resultSent };
+/** เตรียมข้อมูล visit ของ 1 วันในรูปแบบที่ส่งส่วนกลาง (ไม่ส่งข้อมูลออก) */
+export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
+  const result = await hisModel.getService(db, 'date_serv', date);
+  console.log(dayjs().format('HH:mm:ss'), 'Get opd time service', date, result.length)
 
-    const reason = rejected[0].message || rejected[0].messag || rejected[0].status;
-    const message = `rejected ${rejected.length}/${resultRows.length} visits: ${reason}`;
-    console.error('==> opdTimeService', date, message);
-    if (rejected.length === resultRows.length) {
-      throw Object.assign(new Error(message), { status: Number(rejected[0].status) });
+  if (result && result.length > 0) {
+    // convert column names to lower case
+    let rows = await toLowerColumnName(result);
+    // sort rows by time_serv in ascending order
+    rows = rows.sort((a: any, b: any) => (a.time_serv > b.time_serv ? 1 : -1));
+
+    // get list of vn from rows
+    const vnList = rows.map((item: any) => item.vn);
+
+    // initialize result arrays for stage and diagnosis
+    let resultStage: any[] = [];
+    let opdDiagnosis: any[] = [];
+
+    // loop ครั้งละ 200 vn
+    const chunkSize = 200;
+    for (let i = 0; i < vnList.length; i += chunkSize) {
+      const chunk = vnList.slice(i, i + chunkSize);
+
+      // process each chunk
+      // console.log('==> Processing chunk', i + 1, i / chunkSize + 1, chunk.length);
+      const { rowsStage, rowsDx } = await getOpdVisitTimestamp(chunk);
+      resultStage.push(...rowsStage);
+      opdDiagnosis.push(...rowsDx);
     }
-    return { status: 200, message, resultSent };
-  }
 
-  async function getOpdVisitTimestamp(vn: string[]) {
-    let rowsStage: any[] = [];
-    let rowsDx: any[] = [];
-    try {
-      // search stage
-      rowsStage = await hisModel.opdVisitTime(db, vn);
+    resultStage = await toLowerColumnName(resultStage);
+    opdDiagnosis = await toLowerColumnName(opdDiagnosis);
 
-      // search opd diagnosis
-      rowsDx = await hisModel.getDiagnosisOpd(db, vn);
-    } catch (error) {
-      // ไม่ส่ง visit ที่ข้อมูล stage/วินิจฉัยไม่ครบ ให้ opdVisit แจ้ง error แทน
-      if (isHosxpV4Pg) throw error;
-      console.error('getOpdVisitTimestamp (2)', error.message || error);
-      sendingError({
-        route_name: 'getOpdVisitTimestamp', error_code: error.status || '500',
-        error_message: error.message || ''
-      });
-    }
-    return { rowsStage, rowsDx };
-  }
+    let data: any[] = [];
+    for (let row of rows) {
+      let opd_visit_timestamp = resultStage.filter((item: any) => item.vn === row.vn && item.stage_code != 'SERVICE');
 
-  async function sendMoph(rows: any[]) {
-    if (!rows || rows.length === 0) return 0;
-
-    try {
-      token = await getNReferToken();
-      if (!token) throw new Error('Failed to get NRefer token');
-
-      const url = `${sendUrl}/service-time/save-service-time`;
-      const headers = {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${token}`,
-        'Content-Encoding': 'gzip'
-      };
-
-      // ตัดส่งที่ละ 100 rows
-      let sentResult = [];
-      const chunkSize = 200;
-      for (let i = 0; i < rows.length; i += chunkSize) {
-        const chunk = rows.slice(i, i + chunkSize);
-
-        const chunkGzip = await gzip({ data: chunk });
-        const response = await axios.post(url, chunkGzip, { headers });
-        const bodyStatus = Number(response.data?.statusCode || response.data?.status);
-        if (isHosxpV4Pg && bodyStatus >= 400) {
-          throw Object.assign(new Error(response.data?.message || 'save-service-time failed'), { status: bodyStatus });
-        }
-        sentResult.push(response.data);
-        console.log('sent opdTimeService to moph',
-          `start:${i + 1}: ${chunk.length} rows size:${(JSON.stringify(chunk).length / 1024).toFixed(2)}KiB compressed:${(chunkGzip.length / 1024).toFixed(2)}KiB response:`,
-          response?.status, response?.data?.result?.rows?.slice(0, 2));
+      let time_finished = row?.er_leave_datetime || row?.disc_date_er || null;
+      if (isHosxpV4Pg && time_finished instanceof Date) {
+        time_finished = dayjs(time_finished).format('YYYY-MM-DD HH:mm:ss');
       }
-      return sentResult;
-    } catch (error) {
-      if (isHosxpV4Pg) throw error;
-      sendingError({
-        route_name: 'opdTimeService', error_code: error.status || '500',
-        error_message: error.message || ''
-      });
-      console.error('==> sendMoph', error.status || '', error.message || error);
-      return 0;
+      row.opd_clinic_type = time_finished ? 'E' : 'G'; // กรณีมีเวลาใน ER ให้ถือว่าเป็น Case ER
+
+      if (!row?.time_finished) {
+        let timeService: any = resultStage.filter((item: any) => item.vn === row.vn && item.stage_code === 'SERVICE')
+          .sort((a, b) => (a.time_check > b.time_check ? -1 : 1));
+        row.time_finished = timeService.length > 0 ? timeService[0].time_end : null;
+      }
+
+      // กรณีไม่พบในตาราง Times
+      if (!row?.time_finished) {
+        row.time_finished = time_finished;
+      }
+
+      const diagnosis_opd = opdDiagnosis.filter((item: any) => item.vn === row.vn);
+      const date_serv = dayjs(row.date_serv).format('YYYY-MM-DD');
+      let visit = {
+        visit_id: row.hospcode + '-' + (row.vn || row.seq),
+        hospcode: row.hospcode || process.env.HOSPCODE,
+        vn: row.vn || row.seq,
+        visit_date: date_serv,
+        time_regis: dayjs(date_serv + ' ' + row.time_serv).format('YYYY-MM-DD HH:mm:ss'),
+        time_finished: row.time_finished,
+        service_type: row.typein,
+        triage_level: row.triage_level || row.emergency || row.triage || null,
+        clinic: row?.clinic_code || row?.clinic || null,
+        clinic_code: row.clinic_local_code,
+        clinic_name: row.clinic_local_name || row.clinic_name || null,
+        clinic_code_standard: row.clinic_code || null,
+        clinic_type: row.clinic_type || row.opd_clinic_type || 'G',
+        result_code: row?.type_out || row.typeout || null,
+        result_code_local: row.result_code_local || null,
+        opd_visit_timestamp, diagnosis_opd,
+        data_source: 'HIS Connect',
+      };
+      const rowBytes = Buffer.byteLength(JSON.stringify(visit), 'utf8');
+      data.push({ ...visit, rowBytes });
     }
+    return data;
+  }
+  return [];
+}
+
+// API ตอบ 200 แต่บาง visit อาจถูกปฏิเสธ (result.rows[].status)
+const getResultRows = (responses: any[]): any[] => responses.flatMap((item: any) => item?.result?.rows || []);
+const isRejected = (row: any) => Number(row?.status) >= 400;
+
+function checkRejectedRows(date: any, resultSent: any) {
+  const resultRows = getResultRows(resultSent);
+  const rejected = resultRows.filter(isRejected);
+  if (rejected.length === 0) return { status: 200, resultSent };
+
+  const reason = rejected[0].message || rejected[0].messag || rejected[0].status;
+  const message = `rejected ${rejected.length}/${resultRows.length} visits: ${reason}`;
+  console.error('==> opdTimeService', date, message);
+  if (rejected.length === resultRows.length) {
+    throw Object.assign(new Error(message), { status: Number(rejected[0].status) });
+  }
+  return { status: 200, message, resultSent };
+}
+
+async function getOpdVisitTimestamp(vn: string[]) {
+  let rowsStage: any[] = [];
+  let rowsDx: any[] = [];
+  try {
+    // search stage
+    rowsStage = await hisModel.opdVisitTime(db, vn);
+
+    // search opd diagnosis
+    rowsDx = await hisModel.getDiagnosisOpd(db, vn);
+  } catch (error) {
+    // ไม่ส่ง visit ที่ข้อมูล stage/วินิจฉัยไม่ครบ ให้ opdVisit แจ้ง error แทน
+    if (isHosxpV4Pg) throw error;
+    console.error('getOpdVisitTimestamp (2)', error.message || error);
+    sendingError({
+      route_name: 'getOpdVisitTimestamp', error_code: error.status || '500',
+      error_message: error.message || ''
+    });
+  }
+  return { rowsStage, rowsDx };
+}
+
+async function sendMoph(rows: any[], progress: SendProgress) {
+  if (!rows || rows.length === 0) return 0;
+
+  try {
+    token = await getNReferToken();
+    if (!token) throw new Error('Failed to get NRefer token');
+
+    const url = `${sendUrl}/service-time/save-service-time`;
+    const headers = {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${token}`,
+      'Content-Encoding': 'gzip'
+    };
+
+    // ตัดส่งที่ละ 100 rows
+    const sentResult = progress.responses;
+    const chunkSize = 200;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize);
+
+      const chunkGzip = await gzip({ data: chunk });
+      const response = await axios.post(url, chunkGzip, isHosxpV4Pg ? { headers, timeout: 120000 } : { headers });
+      const bodyStatus = Number(response.data?.statusCode || response.data?.status);
+      if (isHosxpV4Pg && bodyStatus >= 400) {
+        throw Object.assign(new Error(response.data?.message || 'save-service-time failed'), { status: bodyStatus });
+      }
+      sentResult.push(response.data);
+      progress.sent += chunk.length;
+      console.log('sent opdTimeService to moph',
+        `start:${i + 1}: ${chunk.length} rows size:${(JSON.stringify(chunk).length / 1024).toFixed(2)}KiB compressed:${(chunkGzip.length / 1024).toFixed(2)}KiB response:`,
+        response?.status, response?.data?.result?.rows?.slice(0, 2));
+    }
+    return sentResult;
+  } catch (error) {
+    if (isHosxpV4Pg) throw error;
+    sendingError({
+      route_name: 'opdTimeService', error_code: error.status || '500',
+      error_message: error.message || ''
+    });
+    console.error('==> sendMoph', error.status || '', error.message || error);
+    return 0;
   }
 }
