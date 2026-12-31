@@ -3269,6 +3269,11 @@ export class HisHosxpv4Model {
     // 7. รวมข้อมูลทั้งหมดและเรียงลำดับตามเวลา -------------------------------------------
     let stages: any[] = [...serviceTime, ...opdVS, ...drTime, ...drugTime, ...investTime, ...billingData];
     if (isPg) {
+      // visit ที่รับไว้นอน รพ. ใช้ภายในตัวส่งเท่านั้น ไม่ใช่ stage ของส่วนกลาง
+      const admissions = await db('ipt')
+        .select('vn', 'regdate as time_start', db.raw(`${combineDateTimeSql('regdate', 'regtime')} AS time_end`))
+        .whereIn('vn', visitNo);
+      stages.push(...admissions.map((row: any) => ({ ...row, stage_code: 'ADMIT' })));
       stages = await this.normalizeServiceTimePg(db, visitNo, stages);
     }
 
