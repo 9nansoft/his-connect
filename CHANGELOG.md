@@ -8,6 +8,7 @@
   - ยกเลิกการใช้ Model ISOnline ไปใช้ HIS แทน
   - เพิ่มการส่ง cmi
   - เพิ่มหน้าเว็บ `/service-time` สำหรับตรวจ ส่งซ้ำ และดูประวัติการส่งระยะเวลาผู้ป่วยนอก (HOSxP v4 PostgreSQL) เปิดใช้ด้วย SERVICE_TIME_WEB_PASSWORD
+  - เพิ่มรายงานเวลารอคอยเฉลี่ยแยกตามห้องตรวจในหน้าเว็บ `/service-time`
   - `time_finished` ของ HOSxP v4 PostgreSQL นับจบที่รับยาเสร็จ ถ้าไม่มีเวลาจ่ายยาใช้เวลาชำระเงินในวันเดียวกัน (หรือเวลาสิ้นสุดบริการถ้าช้ากว่า) เวลาสิ้นสุดบริการล่าสุด หรือเวลาออกจาก ER ตามลำดับ
   - `triage_level` ของ HOSxP v4 PostgreSQL ใช้ประเภทความฉุกเฉินของ ER (`er_emergency_type.export_code`) ถ้าไม่มีให้ส่ง `N` (ระบุไม่ได้)
   - visit ที่ admit ของ HOSxP v4 PostgreSQL ส่ง `result_code` เป็น `2` และนับ `time_finished` ที่เวลาออกจาก ER หรือเวลาแพทย์ตรวจเสร็จ

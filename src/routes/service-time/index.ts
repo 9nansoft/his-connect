@@ -8,7 +8,7 @@ import crypto = require('crypto');
 import { FastifyInstance } from 'fastify';
 import { StatusCodes } from 'http-status-codes';
 import dayjs from '../../utils/dayjs';
-import { checkVisit, ISSUE_LABELS } from '../../utils/service-time';
+import { checkVisit, ISSUE_LABELS, summarizeWaiting } from '../../utils/service-time';
 import { getServiceTimeVisits, isSendTimeService, sendServiceTime } from '../../task/service-time';
 import { getLatestServiceTimeRuns, getServiceTimeRuns } from '../../plugins/cache-db';
 
@@ -153,10 +153,11 @@ export default async function serviceTimeRoute(fastify: FastifyInstance) {
   }, async (request: any, reply: any) => {
     const { date } = request.query;
     try {
-      const visits = (await getServiceTimeVisits(date)).map(toPreview);
+      const rows = await getServiceTimeVisits(date);
+      const visits = rows.map(toPreview);
       const issues: Record<string, number> = {};
       visits.forEach((visit) => visit.issues.forEach((code) => issues[code] = (issues[code] || 0) + 1));
-      return { date, total: visits.length, issues, visits };
+      return { date, total: visits.length, issues, visits, report: summarizeWaiting(rows) };
     } catch (error: any) {
       console.error('service-time preview', date, error.message);
       const message = String(error.message || '').split(' - ').pop();

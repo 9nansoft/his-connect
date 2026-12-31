@@ -24,6 +24,11 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
 .scroll { overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
 .days { max-height: 60vh; }
+.report { max-height: 50vh; }
+tr.summary td { background: var(--select); font-weight: 600; }
+.pill { display: inline-block; min-width: 56px; padding: 0 10px; border-radius: 999px; text-align: center; font-weight: 600; }
+.pill.good { background: #dff3e5; color: var(--ok); }
+.pill.slow { background: #fdeccb; color: var(--warn); }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: 7px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 th { position: sticky; top: 0; background: #eaf0f1; font-weight: 600; white-space: nowrap; }

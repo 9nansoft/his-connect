@@ -61,6 +61,20 @@
           <button id="load-preview" type="button">ดึงข้อมูลจาก HIS</button>
           <p id="preview-status" class="muted" role="status"></p>
           <div id="preview" hidden>
+            <h3>เวลารอคอยเฉลี่ยแยกตามห้องตรวจ (นาที)</h3>
+            <div class="scroll report">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ห้องตรวจ</th><th class="num">ครั้ง</th><th class="num">รอคัดกรอง</th><th class="num">รอพบแพทย์</th>
+                    <th class="num">พบแพทย์</th><th class="num">Lab</th><th class="num">X-ray</th><th class="num">รับยา</th><th class="num">เวลารวม</th>
+                  </tr>
+                </thead>
+                <tbody id="report"></tbody>
+              </table>
+            </div>
+            <p class="muted">แต่ละช่องเฉลี่ยเฉพาะ visit ที่มีเวลานั้น ขั้นตอนซ้อนกันได้ ผลรวมทุกช่องจึงไม่เท่ากับเวลารวม สีเขียวคือไม่เกิน 90 นาที</p>
+            <h3>ราย visit</h3>
             <div id="issues" class="issues"></div>
             <div class="scroll">
               <table>
