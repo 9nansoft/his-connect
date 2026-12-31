@@ -1,4 +1,5 @@
 import { FastifyInstance } from "fastify";
+import { isHosxpV4Pg } from "./utils/service-time";
 let rootPrefix = process.env.ROUTE_PREFIX || '';
 rootPrefix = rootPrefix ? ('/' + rootPrefix) : '';
 const hisProvider = ((process.env.HIS_PROVIDER || 'not-found') + '').toLowerCase();
@@ -33,6 +34,11 @@ export default async function router(fastify: FastifyInstance) {
   
   // PCC Data connect service
   fastify.register(require('./routes/pcc/index'), { prefix: `${rootPrefix}/pcc`, logger: true });
+
+  // หน้าเว็บตรวจและส่ง service time
+  if (isHosxpV4Pg) {
+    fastify.register(require('./routes/service-time/index'), { prefix: `${rootPrefix}/service-time` });
+  }
 
   fastify.setNotFoundHandler((request, reply) => {
     reply.send({

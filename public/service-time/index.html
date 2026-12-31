@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ส่งเวลารอคอย - HIS Connect</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="login" class="login" hidden>
+    <form id="login-form">
+      <h1>ส่งเวลารอคอยผู้ป่วยนอก</h1>
+      <p class="muted">HIS Connect</p>
+      <label for="password">รหัสผ่าน</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <button class="primary" type="submit">เข้าสู่ระบบ</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="app" hidden>
+    <header>
+      <h1>ส่งเวลารอคอยผู้ป่วยนอก</h1>
+      <span id="hospcode" class="muted"></span>
+      <button id="logout" type="button">ออกจากระบบ</button>
+    </header>
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <div class="layout">
+      <section aria-labelledby="days-title">
+        <h2 id="days-title">เลือกวันที่</h2>
+        <form id="range" class="toolbar">
+          <label>ตั้งแต่ <input id="from" type="date" required></label>
+          <label>ถึง <input id="to" type="date" required></label>
+          <button type="submit">แสดง</button>
+        </form>
+        <div class="scroll days">
+          <table>
+            <thead>
+              <tr>
+                <th><input id="check-all" type="checkbox" aria-label="เลือกทุกวัน"></th>
+                <th>วันที่รับบริการ</th><th>ส่งล่าสุด</th><th class="num">ส่งแล้ว</th><th class="num">ถูกปฏิเสธ</th>
+              </tr>
+            </thead>
+            <tbody id="days"></tbody>
+          </table>
+        </div>
+        <div class="toolbar">
+          <button id="send" class="primary" type="button" disabled>ส่งวันที่เลือก</button>
+          <button id="stop" type="button" hidden>หยุดหลังวันนี้เสร็จ</button>
+        </div>
+        <p id="progress" class="muted" role="status"></p>
+      </section>
+
+      <section aria-labelledby="detail-title">
+        <h2 id="detail-title">เลือกวันที่จากตารางเพื่อดูรายละเอียด</h2>
+        <div id="detail" hidden>
+          <h3>ประวัติการส่ง</h3>
+          <div id="runs"></div>
+          <h3>ข้อมูลที่จะส่ง</h3>
+          <button id="load-preview" type="button">ดึงข้อมูลจาก HIS</button>
+          <p id="preview-status" class="muted" role="status"></p>
+          <div id="preview" hidden>
+            <div id="issues" class="issues"></div>
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr><th>VN</th><th>ห้องตรวจ</th><th>ลงทะเบียน</th><th>สิ้นสุด</th><th>ขั้นตอน</th><th>ข้อควรตรวจ</th></tr>
+                </thead>
+                <tbody id="visits"></tbody>
+              </table>
+            </div>
+            <div class="toolbar">
+              <button id="prev" type="button">ก่อนหน้า</button>
+              <span id="page" class="muted"></span>
+              <button id="next" type="button">ถัดไป</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <dialog id="confirm">
+    <h2>ส่งข้อมูลจริงเข้า MOPH?</h2>
+    <p id="confirm-text"></p>
+    <div class="toolbar">
+      <button id="confirm-no" type="button">ยกเลิก</button>
+      <button id="confirm-yes" class="primary" type="button">ส่งข้อมูล</button>
+    </div>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -7,6 +7,7 @@
   - Update package
   - ยกเลิกการใช้ Model ISOnline ไปใช้ HIS แทน
   - เพิ่มการส่ง cmi
+  - เพิ่มหน้าเว็บ `/service-time` สำหรับตรวจ ส่งซ้ำ และดูประวัติการส่งระยะเวลาผู้ป่วยนอก (HOSxP v4 PostgreSQL) เปิดใช้ด้วย SERVICE_TIME_WEB_PASSWORD
 
 # 3.11.6
 ## Feature
