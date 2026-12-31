@@ -3231,7 +3231,8 @@ export class HisHosxpv4Model {
       ...row,
       stage_code: row.service_type, // LAB, XRAY, CONS
       time_start: row.requested_at || row.performed_at || row.reported_at || null,
-      time_end: row.reported_at || null,
+      // x-ray นับจบที่ถ่ายเสร็จ (performed_at) ไม่รวมเวลารอรายงานผล ถ้าไม่มีเวลาถ่าย เช่น EKG ใช้เวลารายงานผล
+      time_end: (isPg && row.service_type === 'XRAY' && row.performed_at) || row.reported_at || null,
     }));
 
     // 6. billing / cash -------------------------------------------------------------

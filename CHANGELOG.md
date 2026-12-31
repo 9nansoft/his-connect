@@ -13,6 +13,7 @@
   - `triage_level` ของ HOSxP v4 PostgreSQL ใช้ประเภทความฉุกเฉินของ ER (`er_emergency_type.export_code`) ถ้าไม่มีให้ส่ง `N` (ระบุไม่ได้)
   - visit ที่ admit ของ HOSxP v4 PostgreSQL ส่ง `result_code` เป็น `2` และนับ `time_finished` ที่เวลาออกจาก ER หรือเวลาแพทย์ตรวจเสร็จ
   - ห้องตรวจใน service time ของ HOSxP v4 PostgreSQL ใช้ `ovst.main_dep` แทน `cur_dep`
+  - ขั้นตอน `XRAY` ของ HOSxP v4 PostgreSQL นับจบที่เวลาถ่ายเสร็จ (`confirm_radiology_date`, `confirm_radiology_time`) ถ้าไม่มีใช้เวลารายงานผล
   - ส่ง `diagcode_type` เป็น `TM` สำหรับ service time ของ HOSxP v4 PostgreSQL
   - จำกัดขนาดข้อมูล service time ต่อครั้งไม่เกิน 5 MiB (HOSxP v4 PostgreSQL)
   - build Docker image `ghcr.io/9nansoft/his-connect` ด้วย GitHub Actions และให้ docker-compose.yml ใช้ image นี้
