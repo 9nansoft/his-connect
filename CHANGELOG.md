@@ -10,6 +10,7 @@
   - เพิ่มหน้าเว็บ `/service-time` สำหรับตรวจ ส่งซ้ำ และดูประวัติการส่งระยะเวลาผู้ป่วยนอก (HOSxP v4 PostgreSQL) เปิดใช้ด้วย SERVICE_TIME_WEB_PASSWORD
   - `time_finished` ของ HOSxP v4 PostgreSQL นับจบที่รับยาเสร็จ ถ้าไม่มีเวลาจ่ายยาใช้เวลาชำระเงินในวันเดียวกัน (หรือเวลาสิ้นสุดบริการถ้าช้ากว่า) เวลาสิ้นสุดบริการล่าสุด หรือเวลาออกจาก ER ตามลำดับ
   - `triage_level` ของ HOSxP v4 PostgreSQL ใช้ประเภทความฉุกเฉินของ ER (`er_emergency_type.export_code`) ถ้าไม่มีให้ส่ง `N` (ระบุไม่ได้)
+  - ส่ง `diagcode_type` เป็น `TM` สำหรับ service time ของ HOSxP v4 PostgreSQL
   - จำกัดขนาดข้อมูล service time ต่อครั้งไม่เกิน 5 MiB (HOSxP v4 PostgreSQL)
   - build Docker image `ghcr.io/9nansoft/his-connect` ด้วย GitHub Actions และให้ docker-compose.yml ใช้ image นี้
 
