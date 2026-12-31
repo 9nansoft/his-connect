@@ -871,7 +871,8 @@ export class HisHosxpv4Model {
       'er.gcs_e', 'er.gcs_v', 'er.gcs_m',
       'er.pupil_l as pupil_left',
       'er.pupil_r as pupil_right',
-      'er_regist.er_emergency_level_id as triage_level',
+      // export_code ตรงกับ triage ของ MOPH (1 วิกฤต - 5 ไม่ฉุกเฉิน) ส่วน er_emergency_type เป็นรหัสภายใน รพ.
+      isPg ? 'er_emergency_type.export_code as triage_level' : 'er_regist.er_emergency_level_id as triage_level',
       db.raw(`CASE 
                   WHEN (o.ovstost >= '01' AND o.ovstost <= '14') THEN '2' 
                   WHEN o.ovstost IN ('98', '99', '61', '62', '63', '00') THEN '1' 
