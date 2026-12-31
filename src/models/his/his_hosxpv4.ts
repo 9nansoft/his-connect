@@ -3270,9 +3270,8 @@ export class HisHosxpv4Model {
     let stages: any[] = [...serviceTime, ...opdVS, ...drTime, ...drugTime, ...investTime, ...billingData];
     if (isPg) {
       // visit ที่รับไว้นอน รพ. ใช้ภายในตัวส่งเท่านั้น ไม่ใช่ stage ของส่วนกลาง
-      const admissions = await db('ipt')
-        .select('vn', 'regdate as time_start', db.raw(`${combineDateTimeSql('regdate', 'regtime')} AS time_end`))
-        .whereIn('vn', visitNo);
+      // ไม่ใช้ ipt.regtime เพราะมักเป็นเวลาที่มาถึง ไม่ใช่เวลาขึ้นตึก
+      const admissions = await db('ipt').select('vn', 'regdate as time_start').whereIn('vn', visitNo);
       stages.push(...admissions.map((row: any) => ({ ...row, stage_code: 'ADMIT' })));
       stages = await this.normalizeServiceTimePg(db, visitNo, stages);
     }
@@ -3301,7 +3300,7 @@ export class HisHosxpv4Model {
   private async normalizeServiceTimePg(db: Knex, visitNo: string[], stages: any[]) {
     const visits = await db('ovst as o')
       .leftJoin('er_regist as er', 'er.vn', 'o.vn')
-      .select('o.vn', 'o.cur_dep', 'er.leave_datetime', 'er.finish_time')
+      .select('o.vn', 'o.main_dep', 'o.cur_dep', 'er.leave_datetime', 'er.finish_time')
       .whereIn('o.vn', visitNo);
     const visitByVn = new Map<string, any>(visits.map((visit: any) => [visit.vn, visit]));
 
@@ -3310,7 +3309,7 @@ export class HisHosxpv4Model {
       const stage: any = {
         ...row,
         stage_code: row.stage_code || row.service_type,
-        clinic_code: row.clinic_code || row.depcode || visit?.cur_dep || null,
+        clinic_code: row.clinic_code || row.depcode || visit?.main_dep || visit?.cur_dep || null,
         // เงื่อนไขเดียวกับ opd_clinic_type ของ visit ใน task/service-time.ts
         clinic_type: visit?.leave_datetime || visit?.finish_time ? 'E' : 'G'
       };

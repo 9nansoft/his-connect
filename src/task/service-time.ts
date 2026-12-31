@@ -134,7 +134,7 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
       }
       row.opd_clinic_type = time_finished ? 'E' : 'G'; // กรณีมีเวลาใน ER ให้ถือว่าเป็น Case ER
 
-      // HOSxP v4 (PostgreSQL): visit ที่ admit นับจบที่เวลารับไว้นอน รพ.
+      // HOSxP v4 (PostgreSQL): visit ที่ admit นับจบที่ออกจาก ER ถ้าไม่มีใช้เวลาแพทย์ตรวจเสร็จ
       // นอกนั้นนับจบที่รับยาเสร็จ ถ้าไม่มีใช้เวลาชำระเงิน แล้วจึงใช้เวลาอื่นตามลำดับเดิม
       const admission = isHosxpV4Pg
         && resultStage.find((item: any) => item.vn === row.vn && item.stage_code === 'ADMIT');
@@ -147,8 +147,10 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
         // เฉพาะใบเสร็จวันเดียวกับวันรับบริการ (ไม่รวมค่าค้างชำระ) และถ้าจ่ายก่อนตรวจเสร็จให้ใช้เวลาตรวจเสร็จ
         const paidAt = lastEnd('CASH', row.date_serv);
         const paidOrServed = paidAt && [paidAt, lastEnd('SERVICE') || ''].sort().pop();
-        const admittedAt = admission?.time_end >= `${row.date_serv} ${row.time_serv}` ? admission.time_end : null;
-        row.time_finished = admittedAt || lastEnd('DRUG') || paidOrServed || null;
+        const erLeave = row.er_leave_datetime ? dayjs(row.er_leave_datetime).format('YYYY-MM-DD HH:mm:ss') : '';
+        const isErLeaveValid = erLeave >= `${row.date_serv} ${row.time_serv}`;
+        const admittedEnd = admission && ((isErLeaveValid && erLeave) || lastEnd('PE'));
+        row.time_finished = admittedEnd || lastEnd('DRUG') || paidOrServed || null;
       }
 
       if (!row?.time_finished) {
@@ -166,6 +168,11 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
       if (isHosxpV4Pg) {
         // HOSxP v4 (PostgreSQL): รหัสวินิจฉัยเป็น ICD-10-TM
         diagnosis_opd = diagnosis_opd.map((item: any) => ({ ...item, diagcode_type: 'TM' }));
+      }
+      // HOSxP v4 (PostgreSQL): main_dep คือแผนกที่มารับบริการ ส่วน cur_dep คือที่อยู่ล่าสุด เช่น กลับบ้าน หรือหอผู้ป่วย
+      if (isHosxpV4Pg && row.clinic_local_code2) {
+        row.clinic_local_code = row.clinic_local_code2;
+        row.clinic_local_name = row.clinic_local_name2;
       }
       const date_serv = dayjs(row.date_serv).format('YYYY-MM-DD');
       let visit = {
