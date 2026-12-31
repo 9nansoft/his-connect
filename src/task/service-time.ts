@@ -126,7 +126,7 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
 
     let data: any[] = [];
     for (let row of rows) {
-      let opd_visit_timestamp = resultStage.filter((item: any) => item.vn === row.vn && item.stage_code != 'SERVICE');
+      let opd_visit_timestamp = resultStage.filter((item: any) => item.vn === row.vn && !['SERVICE', 'ADMIT'].includes(item.stage_code));
 
       let time_finished = row?.er_leave_datetime || row?.disc_date_er || null;
       if (isHosxpV4Pg && time_finished instanceof Date) {
@@ -134,7 +134,10 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
       }
       row.opd_clinic_type = time_finished ? 'E' : 'G'; // กรณีมีเวลาใน ER ให้ถือว่าเป็น Case ER
 
-      // HOSxP v4 (PostgreSQL): นับจบที่รับยาเสร็จ ถ้าไม่มีใช้เวลาชำระเงิน แล้วจึงใช้เวลาอื่นตามลำดับเดิม
+      // HOSxP v4 (PostgreSQL): visit ที่ admit นับจบที่เวลารับไว้นอน รพ.
+      // นอกนั้นนับจบที่รับยาเสร็จ ถ้าไม่มีใช้เวลาชำระเงิน แล้วจึงใช้เวลาอื่นตามลำดับเดิม
+      const admission = isHosxpV4Pg
+        && resultStage.find((item: any) => item.vn === row.vn && item.stage_code === 'ADMIT');
       if (isHosxpV4Pg) {
         const lastEnd = (stageCode: string, date: string = '') => resultStage
           .filter((item: any) => item.vn === row.vn && item.stage_code === stageCode && item.time_end?.startsWith(date))
@@ -144,7 +147,8 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
         // เฉพาะใบเสร็จวันเดียวกับวันรับบริการ (ไม่รวมค่าค้างชำระ) และถ้าจ่ายก่อนตรวจเสร็จให้ใช้เวลาตรวจเสร็จ
         const paidAt = lastEnd('CASH', row.date_serv);
         const paidOrServed = paidAt && [paidAt, lastEnd('SERVICE') || ''].sort().pop();
-        row.time_finished = lastEnd('DRUG') || paidOrServed || null;
+        const admittedAt = admission?.time_end >= `${row.date_serv} ${row.time_serv}` ? admission.time_end : null;
+        row.time_finished = admittedAt || lastEnd('DRUG') || paidOrServed || null;
       }
 
       if (!row?.time_finished) {
@@ -179,7 +183,7 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
         clinic_name: row.clinic_local_name || row.clinic_name || null,
         clinic_code_standard: row.clinic_code || null,
         clinic_type: row.clinic_type || row.opd_clinic_type || 'G',
-        result_code: row?.type_out || row.typeout || null,
+        result_code: admission ? '2' : (row?.type_out || row.typeout || null), // 2 = Admit
         result_code_local: row.result_code_local || null,
         opd_visit_timestamp, diagnosis_opd,
         data_source: 'HIS Connect',
