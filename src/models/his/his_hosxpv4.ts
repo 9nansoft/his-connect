@@ -745,6 +745,7 @@ export class HisHosxpv4Model {
 
     // 2. ตรวจสอบ Driver
     const driver = db.client.driverName; // 'mysql', 'pg', 'mssql'
+    const isPg = driver === 'pg';
 
     // --- Helper Functions ---
 
@@ -814,8 +815,16 @@ export class HisHosxpv4Model {
       .leftJoin('doctor', 'o.doctor', 'doctor.code')
       .leftJoin('er_nursing_detail as er', 'er.vn', 'o.vn')
       .leftJoin(`spclty`, 'o.spclty', 'spclty.spclty')
-      .leftJoin(`clinic`, 'o.cur_dep', 'clinic.clinic')
-      .leftJoin(`clinic as clinic2`, 'o.main_dep', 'clinic.clinic')
+      .modify((qb) => {
+        if (isPg) {
+          // cur_dep/main_dep เป็นรหัสแผนก (kskdepartment.depcode)
+          qb.leftJoin('kskdepartment as current_department', 'o.cur_dep', 'current_department.depcode')
+            .leftJoin('kskdepartment as main_department', 'o.main_dep', 'main_department.depcode');
+        } else {
+          qb.leftJoin(`clinic`, 'o.cur_dep', 'clinic.clinic')
+            .leftJoin(`clinic as clinic2`, 'o.main_dep', 'clinic.clinic');
+        }
+      })
       .leftJoin(`er_regist`, 'er_regist.vn', 'o.vn')
       .leftJoin(`er_emergency_type`, `er_emergency_type.er_emergency_type`, `er_regist.er_emergency_type`)
       .leftJoin(`accident_transport_type`, 'er.accident_transport_type_id', 'accident_transport_type.accident_transport_type_id')
@@ -834,9 +843,11 @@ export class HisHosxpv4Model {
       'p.cid as CID', 'p.pname as PRENAME', 'p.fname as FNAME', 'p.lname as LNAME',
       'o.hn as HN', 'o.hn as PID', 'p.sex as SEX', 'p.birthdate as DOB',
       'os.seq_id', 'o.vn', 'o.vn as SEQ', 'o.cur_dep as clinic_local_code',
-      'clinic.name as clinic_local_name', 'spclty.provis_code as clinic_code',
+      isPg ? 'current_department.department as clinic_local_name' : 'clinic.name as clinic_local_name',
+      'spclty.provis_code as clinic_code',
       'spclty.name as clinic_name',
-      'o.main_dep as clinic_local_code2', 'clinic2.name as clinic_local_name2',
+      'o.main_dep as clinic_local_code2',
+      isPg ? 'main_department.department as clinic_local_name2' : 'clinic2.name as clinic_local_name2',
       db.raw(`${sqlDate('o.vstdate')} as "DATE_SERV"`),
       db.raw(`${sqlTime('o.vsttime')} as "TIME_SERV"`),
       db.raw(`CASE WHEN v.village_moo <> '0' THEN '1' ELSE '2' END as "LOCATION"`),
@@ -3247,6 +3258,7 @@ export class HisHosxpv4Model {
 
     let billingData = cashResult.map((row) => ({
       ...row,
+      stage_code: 'CASH',
       service_type: 'CASH',
       has_abort_record: Boolean(row.has_abort_record),
       time_start: row.receipt_issued_at || null,
@@ -3254,7 +3266,12 @@ export class HisHosxpv4Model {
     }));
 
     // 7. รวมข้อมูลทั้งหมดและเรียงลำดับตามเวลา -------------------------------------------
-    let data = [...serviceTime, ...opdVS, ...drTime, ...drugTime, ...investTime, ...billingData]
+    let stages: any[] = [...serviceTime, ...opdVS, ...drTime, ...drugTime, ...investTime, ...billingData];
+    if (isPg) {
+      stages = await this.normalizeServiceTimePg(db, visitNo, stages);
+    }
+
+    let data = stages
       .map((row) => {
         const rawCheck = row.time_end || row.time_start || null;
         return {
@@ -3266,6 +3283,38 @@ export class HisHosxpv4Model {
       .sort((a, b) => (a.time_check > b.time_check ? 1 : -1));
 
     return data;
+  }
+
+  /**
+   * จัดข้อมูล stage ของ PostgreSQL ให้ตรงกับตาราง opd_visit_timestamp ของส่วนกลาง
+   * - ทุก stage มี stage_code, clinic_code, clinic_type (ไม่ระบุแผนก = แผนกเดียวกับ visit)
+   * - วันเวลาเป็นเวลาท้องถิ่น 'YYYY-MM-DD HH:mm:ss' (Date object จะถูก JSON แปลงเป็น UTC)
+   * - ค่าเวลาที่ HIS ไม่ได้บันทึกคงเป็น null ไม่เติมค่าแทน
+   * - ไม่ส่งใบเสร็จที่ถูกยกเลิก (rcpt_abort) เป็น stage CASH
+   */
+  private async normalizeServiceTimePg(db: Knex, visitNo: string[], stages: any[]) {
+    const visits = await db('ovst as o')
+      .leftJoin('er_regist as er', 'er.vn', 'o.vn')
+      .select('o.vn', 'o.cur_dep', 'er.leave_datetime', 'er.finish_time')
+      .whereIn('o.vn', visitNo);
+    const visitByVn = new Map<string, any>(visits.map((visit: any) => [visit.vn, visit]));
+
+    return stages.filter((row) => !row.has_abort_record).map((row) => {
+      const visit = visitByVn.get(row.vn);
+      const stage: any = {
+        ...row,
+        stage_code: row.stage_code || row.service_type,
+        clinic_code: row.clinic_code || row.depcode || visit?.cur_dep || null,
+        // เงื่อนไขเดียวกับ opd_clinic_type ของ visit ใน task/service-time.ts
+        clinic_type: visit?.leave_datetime || visit?.finish_time ? 'E' : 'G'
+      };
+      for (const key of Object.keys(stage)) {
+        if (stage[key] instanceof Date) {
+          stage[key] = dayjs(stage[key]).format('YYYY-MM-DD HH:mm:ss');
+        }
+      }
+      return stage;
+    });
   }
 
 }

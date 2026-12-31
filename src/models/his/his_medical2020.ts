@@ -497,7 +497,6 @@ ORDER BY rnum
   //  return rs;
   // }uis
 
-}
 
 
 async getOpdVisit(db: Knex, visitNo: string | string[] | null = null, date: string | null = null, hospCode = hisHospcode) {

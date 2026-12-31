@@ -11,6 +11,10 @@ let db: Knex = dbConnection('HIS');
 
 const isSendTimeService: boolean = process.env.SEND_SERVICE_TIME?.trim().toLowerCase() !== 'false';
 
+// HOSxP v4 (PostgreSQL): แจ้งผลล้มเหลวตามจริง ส่วน HIS อื่นยังทำงานแบบเดิม
+const isHosxpV4Pg = (process.env.HIS_PROVIDER || '').trim().toLowerCase() === 'hosxpv4'
+  && (process.env.HIS_DB_CLIENT || '').trim().toLowerCase() === 'pg';
+
 let token: string;
 const sendUrl = process.env.NREFER_API_URL || 'https://nrefer.moph.go.th/api/his';
 
@@ -60,7 +64,10 @@ const opdVisit = async (date: any) => {
       for (let row of rows) {
         let opd_visit_timestamp = resultStage.filter((item: any) => item.vn === row.vn && item.stage_code != 'SERVICE');
 
-        const time_finished = row?.er_leave_datetime || row?.disc_date_er || null;
+        let time_finished = row?.er_leave_datetime || row?.disc_date_er || null;
+        if (isHosxpV4Pg && time_finished instanceof Date) {
+          time_finished = dayjs(time_finished).format('YYYY-MM-DD HH:mm:ss');
+        }
         row.opd_clinic_type = time_finished ? 'E' : 'G'; // กรณีมีเวลาใน ER ให้ถือว่าเป็น Case ER
 
         if (!row?.time_finished) {
@@ -100,6 +107,9 @@ const opdVisit = async (date: any) => {
       }
       const resultSent = await sendMoph(data);
       // console.log(resultSent);
+      if (isHosxpV4Pg) {
+        return checkRejectedRows(resultSent);
+      }
       return { status: 200, resultSent };
     }
     return { status: 200 };
@@ -112,6 +122,21 @@ const opdVisit = async (date: any) => {
     return { status: error?.status || 500, message: error?.message || 'Error processing OPD visit error' };
   }
 
+  // API ตอบ 200 แต่บาง visit อาจถูกปฏิเสธ (result.rows[].status)
+  function checkRejectedRows(resultSent: any) {
+    const resultRows = resultSent.flatMap((item: any) => item?.result?.rows || []);
+    const rejected = resultRows.filter((row: any) => Number(row?.status) >= 400);
+    if (rejected.length === 0) return { status: 200, resultSent };
+
+    const reason = rejected[0].message || rejected[0].messag || rejected[0].status;
+    const message = `rejected ${rejected.length}/${resultRows.length} visits: ${reason}`;
+    console.error('==> opdTimeService', date, message);
+    if (rejected.length === resultRows.length) {
+      throw Object.assign(new Error(message), { status: Number(rejected[0].status) });
+    }
+    return { status: 200, message, resultSent };
+  }
+
   async function getOpdVisitTimestamp(vn: string[]) {
     let rowsStage: any[] = [];
     let rowsDx: any[] = [];
@@ -122,14 +147,15 @@ const opdVisit = async (date: any) => {
       // search opd diagnosis
       rowsDx = await hisModel.getDiagnosisOpd(db, vn);
     } catch (error) {
+      // ไม่ส่ง visit ที่ข้อมูล stage/วินิจฉัยไม่ครบ ให้ opdVisit แจ้ง error แทน
+      if (isHosxpV4Pg) throw error;
       console.error('getOpdVisitTimestamp (2)', error.message || error);
       sendingError({
         route_name: 'getOpdVisitTimestamp', error_code: error.status || '500',
         error_message: error.message || ''
       });
-    } finally {
-      return { rowsStage, rowsDx };
     }
+    return { rowsStage, rowsDx };
   }
 
   async function sendMoph(rows: any[]) {
@@ -154,6 +180,10 @@ const opdVisit = async (date: any) => {
 
         const chunkGzip = await gzip({ data: chunk });
         const response = await axios.post(url, chunkGzip, { headers });
+        const bodyStatus = Number(response.data?.statusCode || response.data?.status);
+        if (isHosxpV4Pg && bodyStatus >= 400) {
+          throw Object.assign(new Error(response.data?.message || 'save-service-time failed'), { status: bodyStatus });
+        }
         sentResult.push(response.data);
         console.log('sent opdTimeService to moph',
           `start:${i + 1}: ${chunk.length} rows size:${(JSON.stringify(chunk).length / 1024).toFixed(2)}KiB compressed:${(chunkGzip.length / 1024).toFixed(2)}KiB response:`,
@@ -161,6 +191,7 @@ const opdVisit = async (date: any) => {
       }
       return sentResult;
     } catch (error) {
+      if (isHosxpV4Pg) throw error;
       sendingError({
         route_name: 'opdTimeService', error_code: error.status || '500',
         error_message: error.message || ''
