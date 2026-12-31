@@ -168,7 +168,8 @@ export const getServiceTimeVisits = async (date: any): Promise<any[]> => {
         time_regis: dayjs(date_serv + ' ' + row.time_serv).format('YYYY-MM-DD HH:mm:ss'),
         time_finished: row.time_finished,
         service_type: row.typein,
-        triage_level: row.triage_level || row.emergency || row.triage || null,
+        // HOSxP v4 (PostgreSQL): ไม่มีระดับจาก ER ให้ส่ง N (ระบุไม่ได้)
+        triage_level: row.triage_level || row.emergency || row.triage || (isHosxpV4Pg ? 'N' : null),
         clinic: row?.clinic_code || row?.clinic || null,
         clinic_code: row.clinic_local_code,
         clinic_name: row.clinic_local_name || row.clinic_name || null,
