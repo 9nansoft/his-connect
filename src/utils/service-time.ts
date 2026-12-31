@@ -1,3 +1,5 @@
+import dayjs from './dayjs';
+
 /**
  * ค่าคงที่และการตรวจข้อมูล service time ตามเอกสาร "การพัฒนาลดรอคอย" ของ MOPH
  */
@@ -61,4 +63,79 @@ export function checkVisit(visit: any): string[] {
     if (!diag.diagcode_type) issues.add('diagcode_type');
   }
   return [...issues];
+}
+
+export const WAITING_COLUMNS = ['screen_wait', 'doctor_wait', 'doctor', 'lab', 'xray', 'drug', 'total'] as const;
+type WaitingColumn = typeof WAITING_COLUMNS[number];
+type WaitingMinutes = Record<WaitingColumn, number | null>;
+
+const toMinutes = (value: any): number | null => {
+  const time = value ? dayjs(value).valueOf() : NaN;
+  return Number.isNaN(time) ? null : time / 60000;
+};
+
+const elapsed = (start: number | null, end: number | null): number | null =>
+  start === null || end === null || end < start ? null : end - start;
+
+/** นาทีรวมของขั้นตอนเดียวกันใน visit ช่วงที่ซ้อนกัน (เช่น lab หลายใบ) นับครั้งเดียว ไม่นับช่วงที่ไม่มีเวลาเริ่มหรือสิ้นสุด */
+function stageMinutes(stages: any[], stageCode: string): number | null {
+  const spans = stages
+    .filter((stage) => stage.stage_code === stageCode)
+    .map((stage) => [toMinutes(stage.time_start), toMinutes(stage.time_end)])
+    .filter(([start, end]) => elapsed(start, end) !== null)
+    .sort((a: any, b: any) => a[0] - b[0]) as [number, number][];
+  if (spans.length === 0) return null;
+  let total = 0;
+  let coveredUntil = -Infinity;
+  for (const [start, end] of spans) {
+    total += Math.max(0, end - Math.max(start, coveredUntil));
+    coveredUntil = Math.max(coveredUntil, end);
+  }
+  return total;
+}
+
+/** เวลารอคอยของ 1 visit เป็นนาที (null = ไม่มีเวลาให้คำนวณ) */
+export function waitingMinutes(visit: any): WaitingMinutes {
+  const stages: any[] = visit.opd_visit_timestamp || [];
+  const firstStart = (stageCode: string) => stages
+    .filter((stage) => stage.stage_code === stageCode)
+    .map((stage) => toMinutes(stage.time_start))
+    .filter((time) => time !== null)
+    .sort((a: any, b: any) => a - b)[0] ?? null;
+
+  const regis = toMinutes(visit.time_regis);
+  const screen = firstStart('SCR');
+  const doctor = firstStart('PE');
+  return {
+    screen_wait: elapsed(regis, screen),
+    // ไม่ได้คัดกรองก่อนพบแพทย์ นับจากเวลาลงทะเบียน
+    doctor_wait: elapsed(screen, doctor) ?? elapsed(regis, doctor),
+    doctor: stageMinutes(stages, 'PE'),
+    lab: stageMinutes(stages, 'LAB'),
+    xray: stageMinutes(stages, 'XRAY'),
+    drug: stageMinutes(stages, 'DRUG'),
+    total: elapsed(regis, toMinutes(visit.time_finished))
+  };
+}
+
+/** ค่าเฉลี่ยแยกตามห้องตรวจ เรียงตามเวลารวมจากน้อยไปมาก แต่ละช่องเฉลี่ยเฉพาะ visit ที่มีเวลานั้น */
+export function summarizeWaiting(visits: any[]) {
+  const groups = new Map<string, any[]>();
+  for (const visit of visits) {
+    const code = visit.clinic_code || '';
+    groups.set(code, [...(groups.get(code) || []), visit]);
+  }
+  const summarize = (items: any[]) => {
+    const rows = items.map(waitingMinutes);
+    const average = {} as WaitingMinutes;
+    for (const column of WAITING_COLUMNS) {
+      const values = rows.map((row) => row[column]).filter((value) => value !== null) as number[];
+      average[column] = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+    }
+    return { visits: items.length, average };
+  };
+  const clinics = [...groups.entries()]
+    .map(([clinic_code, items]) => ({ clinic_code, clinic_name: items[0].clinic_name || null, ...summarize(items) }))
+    .sort((a, b) => (a.average.total ?? Infinity) - (b.average.total ?? Infinity) || b.visits - a.visits);
+  return { all: summarize(visits), clinics };
 }

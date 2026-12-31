@@ -2,6 +2,8 @@
 
 const TOKEN_KEY = 'service-time-token';
 const PAGE_SIZE = 100;
+const GOOD_TOTAL_MINUTES = 90;
+const REPORT_COLUMNS = ['screen_wait', 'doctor_wait', 'doctor', 'lab', 'xray', 'drug'];
 const OUTCOME = {
   success: 'สำเร็จ', partial: 'สำเร็จบางส่วน', failed: 'ไม่สำเร็จ', empty: 'ไม่มีข้อมูล',
   running: 'กำลังส่ง', interrupted: 'หยุดกลางคัน'
@@ -187,12 +189,31 @@ async function loadPreview() {
       ? preview.total + ' visit ข้อควรตรวจเป็นคำเตือน ไม่ได้ห้ามส่ง'
       : 'ไม่พบ visit ของวันนี้ใน HIS';
     $('preview').hidden = !preview.total;
+    renderReport();
     renderPreview();
   } catch (error) {
     if (state.date === date) $('preview-status').textContent = error.message;
   } finally {
     if (state.date === date) $('load-preview').disabled = false;
   }
+}
+
+function renderReport() {
+  const { all, clinics } = state.preview.report;
+  const minutes = (value) => value == null ? '-' : value.toFixed(1);
+  const row = (name, { visits, average }, className = '') => {
+    const total = average.total == null ? '-' : el('span', {
+      className: 'pill ' + (average.total <= GOOD_TOTAL_MINUTES ? 'good' : 'slow'), textContent: minutes(average.total)
+    });
+    return el('tr', { className },
+      el('td', { textContent: name }),
+      el('td', { className: 'num', textContent: visits.toLocaleString('th-TH') }),
+      ...REPORT_COLUMNS.map((column) => el('td', { className: 'num', textContent: minutes(average[column]) })),
+      el('td', { className: 'num' }, total));
+  };
+  $('report').replaceChildren(
+    row('ทุกห้องตรวจ', all, 'summary'),
+    ...clinics.map((clinic) => row([clinic.clinic_code, clinic.clinic_name].filter(Boolean).join(' ') || 'ไม่ระบุ', clinic)));
 }
 
 function renderPreview() {
