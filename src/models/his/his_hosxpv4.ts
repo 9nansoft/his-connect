@@ -797,6 +797,18 @@ export class HisHosxpv4Model {
       return `DATE_FORMAT(CONCAT(${dateField}, ' ', ${timeField}), '%Y-%m-%d %H:%i:%s')`;
     };
 
+    // triage ตามรหัส MOPH: 1 วิกฤต - 5 ไม่ฉุกเฉิน
+    // ผ่าน ER ใช้ export_code ของประเภทความฉุกเฉิน / ไม่ผ่าน ER ใช้ ovst.pt_priority ซึ่ง priority_code เรียงกลับด้าน (5 = วิกฤต)
+    const triageLevelPg = `CASE
+        WHEN er_regist.vn IS NOT NULL THEN CAST(er_emergency_type.export_code AS TEXT)
+        ELSE (
+          SELECT CASE CAST(pp.priority_code AS TEXT)
+              WHEN '5' THEN '1' WHEN '4' THEN '2' WHEN '3' THEN '3' WHEN '2' THEN '4' WHEN '1' THEN '5'
+            END
+          FROM pt_priority as pp WHERE CAST(pp.id AS TEXT) = CAST(o.pt_priority AS TEXT) LIMIT 1
+        )
+      END`;
+
     let query = db('ovst as o')
       .leftJoin('person as p', 'o.hn', 'p.patient_hn')
       .leftJoin('vn_stat as vn', function () {
@@ -871,7 +883,7 @@ export class HisHosxpv4Model {
       'er.gcs_e', 'er.gcs_v', 'er.gcs_m',
       'er.pupil_l as pupil_left',
       'er.pupil_r as pupil_right',
-      'er_regist.er_emergency_level_id as triage_level',
+      isPg ? db.raw(`${triageLevelPg} as triage_level`) : 'er_regist.er_emergency_level_id as triage_level',
       db.raw(`CASE 
                   WHEN (o.ovstost >= '01' AND o.ovstost <= '14') THEN '2' 
                   WHEN o.ovstost IN ('98', '99', '61', '62', '63', '00') THEN '1' 
